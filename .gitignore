@@ -1,0 +1,8 @@
+tests/codeception/_output/*
+!tests/codeception/_output/.gitignore
+tests/codeception/_support/_generated/
+.idea/
+.DS_Store
+__pycache__/
+/space-scribe*.zip
+tests/docker/matrix*/

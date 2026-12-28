@@ -1,0 +1,39 @@
+{
+    "id": "space-scribe",
+    "version": "1.0.0",
+    "name": "Space Scribe",
+    "description": "Space Scribe exports the conversation of a space as a file, from the oldest post to the newest, with comments and images. The formats are PDF, Word (DOCX), Markdown, text, JSON and XML. Everybody finds in the file only what they can see in HumHub. System administrators can export several spaces at once.",
+    "humhub": {
+        "minVersion": "1.19"
+    },
+    "keywords": [
+        "export",
+        "conversation",
+        "space",
+        "stream",
+        "archive",
+        "pdf",
+        "docx",
+        "word",
+        "markdown",
+        "json",
+        "xml",
+        "comments"
+    ],
+    "screenshots": [
+        "resources/screenshots/export.png",
+        "resources/screenshots/pdf.png",
+        "resources/screenshots/spaces.png",
+        "resources/screenshots/settings.png",
+        "resources/screenshots/notice.png"
+    ],
+    "homepage": "https://github.com/Freyrr/humhub-modules-space-scribe",
+    "authors": [
+        {
+            "name": "Tommaso Ferrara",
+            "homepage": "https://github.com/Freyrr",
+            "role": "Developer"
+        }
+    ],
+    "licence": "AGPL-3.0-or-later"
+}
