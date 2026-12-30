@@ -47,9 +47,9 @@ final class RightToLeft
             return $result;
         }
         $end = microtime(true) + self::$maxSeconds;
-        $slots = new ExportSlots($form->module, 'search-');
+        $slots = new ExportSlots();
         try {
-            if ($slots->take((int)Yii::$app->user->id) !== null) {
+            if (!$slots->take((int)Yii::$app->user->id)) {
                 $result['busy'] = true;
 
                 return $result;

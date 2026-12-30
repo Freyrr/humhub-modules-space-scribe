@@ -15,6 +15,8 @@ use humhub\widgets\form\ActiveForm;
 /* @var $space Space */
 /* @var $model ExportForm */
 /* @var $count int */
+/* @var $exports array[] see BulkStore */
+/* @var $started bool whether the first one was asked for just now */
 
 $formats = array_intersect_key(ConfigureForm::formatOptions(), array_flip($model->module->getFormats()));
 ?>
@@ -27,8 +29,10 @@ $formats = array_intersect_key(ConfigureForm::formatOptions(), array_flip($model
             <?= Yii::t('SpaceScribeModule.base', 'Downloads the conversation of this space as one file, from the oldest content to the newest. It holds what you can see here, the archived content included.') ?>
         </p>
         <p>
-            <?= Yii::t('SpaceScribeModule.base', '{count, plural, =0{There is no content to export yet.} =1{One content can be exported.} other{# content can be exported.}}', ['count' => $count]) ?>
+            <?= Yii::t('SpaceScribeModule.base', '{count, plural, =0{There is no content to export yet.} =1{One item can be exported.} other{# items can be exported.}}', ['count' => $count]) ?>
         </p>
+
+        <?= $this->render('../_exports', ['module' => $model->module, 'exports' => $exports, 'started' => $started, 'url' => static fn(string $action, array $params = []) => $space->createUrl('/space-scribe/space/' . $action, $params)]) ?>
 
         <?php $form = ActiveForm::begin(['id' => 'space-scribe-export', 'action' => $space->createUrl('/space-scribe/space/export'), 'options' => ['data-once' => 1, 'data-check' => $space->createUrl('/space-scribe/space/check')]]) ?>
         <?= $form->field($model, 'format')->radioList($formats) ?>
@@ -43,17 +47,10 @@ $formats = array_intersect_key(ConfigureForm::formatOptions(), array_flip($model
         <?php if ($model->module->getIncludeImages()): ?>
             <?= $form->field($model, 'images')->checkbox() ?>
         <?php endif ?>
-        <?php // No loader: the page stays open after the download, and it would turn forever. ?>
-        <?= Button::primary(Yii::t('SpaceScribeModule.base', 'Export'))->icon('download')->submit()->loader(false) ?>
+        <?= Button::primary(Yii::t('SpaceScribeModule.base', 'Export'))->icon('download')->submit() ?>
         <small class="text-body-secondary ms-2">
-            <?= Yii::t('SpaceScribeModule.base', 'A long conversation can take a few minutes: the download starts by itself.') ?>
+            <?= Yii::t('SpaceScribeModule.base', 'It is written in the background: stay on this page and the download starts by itself, or come back later.') ?>
         </small>
-        <div role="status">
-            <div class="alert alert-info mt-3 mb-0 d-none" id="space-scribe-preparing">
-                <i class="fa fa-spinner fa-spin" aria-hidden="true"></i>
-                <?= Yii::t('SpaceScribeModule.base', 'The file is being prepared. Stay on this page: the download starts by itself.') ?>
-            </div>
-        </div>
         <?php ActiveForm::end() ?>
         <?= $this->render('../_rightToLeft', ['module' => $model->module]) ?>
     </div>

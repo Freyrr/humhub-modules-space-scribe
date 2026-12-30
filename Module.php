@@ -30,7 +30,6 @@ use yii\helpers\Url;
  * Global settings, stored with the module settings:
  * - formats: comma-separated FORMAT_* constants the spaces may use
  * - maxEntries: most content in one export, 0 = no limit
- * - maxParallel: exports of single spaces that may run together, 0 = no limit
  * - includeImages: whether images may be put in the files
  * - how the documents look: see services\DocumentStyle
  */
@@ -50,7 +49,6 @@ class Module extends ContentContainerModule
     public const PAPER_LETTER = 'letter';
 
     public const DEFAULT_MAX_ENTRIES = 5000;
-    public const DEFAULT_MAX_PARALLEL = 2;
 
     /** An export is stopped, with a message to the user, after this many seconds. */
     public int $maxSeconds = 900;
@@ -64,8 +62,11 @@ class Module extends ContentContainerModule
     /** Exports of several spaces are deleted after this many days. */
     public int $bulkDays = 7;
 
+    /** The same for those of a single space. */
+    public int $singleDays = 1;
+
     /**
-     * Where they are kept. The web server and the queue must share it, and
+     * Where both are kept. The web server and the queue must share it, and
      * nobody may reach it with a browser.
      */
     public string $bulkDirectory = '@runtime/space-scribe-bulk';
@@ -101,11 +102,6 @@ class Module extends ContentContainerModule
     public function getMaxEntries(): int
     {
         return max(0, (int)$this->settings->get('maxEntries', self::DEFAULT_MAX_ENTRIES));
-    }
-
-    public function getMaxParallel(): int
-    {
-        return max(0, min(100, (int)$this->settings->get('maxParallel', self::DEFAULT_MAX_PARALLEL)));
     }
 
     public function getIncludeImages(): bool
@@ -156,7 +152,7 @@ class Module extends ContentContainerModule
     {
         try {
             ContentContainerPermission::deleteAll(['module_id' => $this->id]);
-            FileHelper::removeDirectory(Yii::getAlias(Exporter::DIRECTORY));
+            FileHelper::removeDirectory(Yii::getAlias(Exporter::OLD_DIRECTORY));
             (new BulkStore($this))->removeAll();
         } catch (Throwable $e) {
             Yii::error($e, 'space-scribe');

@@ -83,10 +83,14 @@ ExportForm / BulkForm → ConversationReader → Message → Writer → file
 - `services/CommentReader` reads those. Both ways give the same tree: at most
   `MAX_DEPTH` levels, and a circle of answers is opened at its oldest
   comment. Nothing calls itself as often as the data is deep.
-- `services/ExportSlots` keeps the exports of the web server few, with locks
-  of the database (`Yii::$app->mutex`). The searches of `RightToLeft` have
-  places of their own: without one the answer is `busy`, and the page asks
-  again, so that no process of PHP waits.
+- `services/BulkStore` holds the exports, of a single space and of several, as
+  folders with a `state.json`; `services/BulkExporter` writes them in the job
+  `BulkExportJob`, as the user who asked. For a single space (`space` in the
+  state) it asks for the permission again, and so does the download.
+- `services/ExportSlots` keeps the searches of `RightToLeft` few, with locks of
+  the database (`Yii::$app->mutex`): they are all that runs in the web server.
+  Without a place the answer is `busy`, and the page asks again, so that no
+  process of PHP waits.
 - `models/SpaceList` finds the spaces for *Export spaces*. For *Select all* of
   more than `SpaceList::$most` the page sends the texts that were searched
   (`BulkForm::$all`) and the spaces taken out, not thousands of ids.
@@ -108,11 +112,8 @@ ExportForm / BulkForm → ConversationReader → Message → Writer → file
   defaults.
 - `Module::enable()` sets the default state of the module in the spaces to
   *Enabled*, unless the administrators chose one: every space has it.
-- `services/Exporter` prepares a single export: temporary files, limits,
-  names, clean up.
-- `services/BulkStore` keeps each export of several spaces in a folder of
-  its own, with its state in `state.json`; `jobs/BulkExportJob` has
-  `services/BulkExporter` write it as the user who asked for it.
+- `services/Exporter` writes one space to a file, and holds what both kinds of
+  export share: limits, names, clean up.
 
 **No tables.** The settings are in the settings of the module, the
 permissions in those of HumHub, and the state of an export in the folder of
@@ -128,16 +129,16 @@ to keep in line with HumHub.
 | an image is lost, broken, or too large | it is listed as an attachment |
 | an image is animated, or a small file with very many pixels | animated: the first picture that is not black is shown, or the first one when all are black or the search takes more than 15 seconds in one export; too many pixels: it is listed as an attachment |
 | time, memory or disk are about to end | the export stops before PHP does, with a message; the temporary files are deleted |
-| *Export* is clicked again while the file is written | the page sends the form once, until a cookie (`space-scribe-download`, one minute) tells that the download has started. The server allows one export for each user anyway |
-| the user closes the page | the export stops or ends; the files are deleted |
-| the server dies during an export | its files are deleted by a later export, after a day |
+| *Export* is clicked again | the page sends the form once, and the server allows one export at a time for each user |
+| the user closes the page | the export goes on; the file waits for them |
 | other users of the server look for the files of an export | each export is written and kept in a folder of its own with the rights 0700, also when the folders around it are open to everybody |
-| the queue worker dies during an export of several spaces | the export is shown as interrupted after 30 minutes of silence |
+| the queue worker dies during an export | the export is shown as interrupted after 30 minutes of silence |
 | a space is deleted meanwhile | ZIP: `index.txt` says so. Document: it is left out, or its chapter says so when the index is written already; the page says so |
 | comments answer each other in a circle, or very deep | all are written, see `CommentReader` |
 | a text is too large for the memory | it is written as it is stored, without its formatting |
 | `bulkDirectory` holds files of others | they are never touched |
-| the user loses the administration meanwhile, or is disabled | the job writes nothing |
+| a user is deleted | their exports are deleted at once; one that is being written stops |
+| the user loses the permission or the administration meanwhile, or is disabled | the job writes nothing |
 | a request is forged (lists for texts, unknown formats or spaces) | a validation error |
 | the menu of the space fails to get the entry | the menu is shown without it |
 | the module is disabled | settings, permissions and stored exports are removed |

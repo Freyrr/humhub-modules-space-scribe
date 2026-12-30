@@ -5,16 +5,16 @@
 - HumHub 1.19 or later.
 - PHP 8.2 or later (the minimum of HumHub 1.19), with the extensions HumHub
   requires itself (GD, Intl, Mbstring, Zip).
-- For the export of several spaces, the cron jobs and the queue worker of
-  HumHub must run. The export of one space needs neither.
+- The cron jobs and the queue worker of HumHub must run, as HumHub requires
+  anyway: they write the exports and delete the old ones.
 
 ## Installing
 
 1. Copy the module to `protected/modules/space-scribe` (or install it from
    the Marketplace) and enable it in *Administration → Modules*.
-2. That is all: the menu of every space, new ones included, has *Export
-   conversation* right below *Stream*, for the owner and the administrators
-   of the space. Other choices are in *Administration → Modules → Space
+2. That is all: every space, new ones included, has *Export
+   conversation* in the menu behind the gear icon of its header, for the
+   owner and the administrators of the space. Other choices are in *Administration → Modules → Space
    Scribe → Set as default*, for spaces:
 
    | Default state | Effect |
@@ -37,13 +37,14 @@ Optional, in `protected/config/common.php`:
 ```php
 'modules' => [
     'space-scribe' => [
-        // Seconds a single export may take.
+        // Seconds an export of a single space may take.
         'maxSeconds' => 900,
         // The same for an export of several spaces. HumHub ends the jobs of
         // its queue after an hour.
         'bulkMaxSeconds' => 3300,
-        // Days an export of several spaces is kept.
+        // Days an export of several spaces is kept, and one of a single space.
         'bulkDays' => 7,
+        'singleDays' => 1,
         // Where: see below.
         'bulkDirectory' => '@runtime/space-scribe-bulk',
         // Images in PDF and Word are reduced to this width or height...
@@ -56,24 +57,21 @@ Optional, in `protected/config/common.php`:
 ],
 ```
 
-- **Time limits of the web server.** PHP may work up to `maxSeconds`, but a
-  proxy in front of it can give up earlier (often after 60 seconds). If large
-  exports end with "504 Gateway Timeout", raise its limit, lower *Most
-  content in one export*, or use *Export spaces*, which has no such limit.
-- **More than one server.** The queue writes the export of several spaces
-  and the web server sends it: `bulkDirectory` must be a folder both of them
-  see, and that no browser can reach. Best is one of its own; in a shared one
+- **Workers of the queue.** Each export keeps one worker busy until it ends,
+  and the other jobs of HumHub, such as its mails, wait when there is no
+  other. Where many or large exports are made, run more than one worker. Each
+  user has one export of a single space at a time.
+- **More than one server.** The queue writes the exports and the web server
+  sends them: `bulkDirectory` must be a folder both of them see, and that no browser can reach. Best is one of its own; in a shared one
   the module touches only the folders it made.
 - **Base URL.** The queue has no request to learn the address of the platform
-  from. The links to the content in an export of several spaces begin with the
+  from. The links to the content in an export begin with the
   *Base URL* of *Administration → Settings → General*: it must be the address
   the users open, above all where the queue runs in a container or on a server
-  of its own. *Export spaces* warns when it is missing or a local address.
-- **Processes of PHP.** An export of a single space keeps one busy until it
-  ends. *Most exports at the same time* (2) should stay well below the number
-  the web server has (`pm.max_children` of PHP-FPM): the search before a PDF
-  export has as many places again. Exports of several
-  spaces run in the queue, one for each of its workers.
+  of its own. The pages of the module warn system administrators when it is
+  missing or a local address.
+- **Processes of PHP.** No export runs in the web server. Only the search
+  before a PDF export does, for 20 seconds at most and two at a time.
 - **Memory.** 128 MB, the default of PHP, are enough: content and comments
   are read some at a time, whatever their number, depth and length. Images are
   reduced one at a time. ImageMagick takes memory for that outside the limit

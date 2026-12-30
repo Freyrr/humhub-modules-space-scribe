@@ -28,66 +28,48 @@ use yii\helpers\Inflector;
  */
 class Exporter
 {
-    public const DIRECTORY = '@runtime/space-scribe';
+    /** Where version 1.0.0 wrote the exports of single spaces: only to be removed. */
+    public const OLD_DIRECTORY = '@runtime/space-scribe';
 
     /** Memory kept free, to stop with a message and not with a fatal error. */
     public static int $spareMemory = 12582912;
     /** Disk left to HumHub. */
     private const SPARE_DISK = 104857600;
 
-    private const MIME_TYPES = [
-        Module::FORMAT_PDF => 'application/pdf',
-        Module::FORMAT_DOCX => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        Module::FORMAT_MD => 'text/markdown; charset=UTF-8',
-        Module::FORMAT_TXT => 'text/plain; charset=UTF-8',
-        Module::FORMAT_JSON => 'application/json',
-        Module::FORMAT_XML => 'application/xml',
-    ];
-
     public function __construct(private readonly Module $module, private readonly ExportForm $form)
     {
     }
 
     /**
-     * @return string the path of the finished file, alone in a directory that
-     *   only the user of the web server can read; the caller calls discard()
+     * @param string $directory where only the user of the web server can read:
+     *   it holds the conversation; the caller removes what is left in there
+     *   after a failure
+     * @param callable $beat called again and again while the file is written
+     * @return string the path of the finished file, in that directory
      */
-    public function run(): string
+    public function run(string $directory, callable $beat): string
     {
         $end = self::end($this->module->maxSeconds);
-        $root = Yii::getAlias(self::DIRECTORY);
-        self::removeLeftovers();
-        $directory = $root . '/' . Yii::$app->security->generateRandomString(20);
-        FileHelper::createDirectory($directory, 0700);
         $path = $directory . '/export.' . $this->form->format;
         $work = $directory . '/work';
-        try {
-            FileHelper::createDirectory($work, 0700);
-            $writer = self::writer($this->module, $this->form, $work);
-            $writer->open($path, $this->header());
-            $check = static fn() => self::checkResources($end, $directory);
-            foreach ($this->form->reader()->messages($check) as $message) {
-                $check();
-                self::writeMessage($writer, $message);
-            }
-            $writer->close();
-            if (!is_file($path)) {
-                throw new RuntimeException('The file was not written.');
-            }
-        } catch (Throwable $e) {
-            unset($writer);
-            self::remove($directory);
-            throw $e;
+        FileHelper::createDirectory($work, 0700);
+        $writer = self::writer($this->module, $this->form, $work);
+        $writer->open($path, $this->header());
+        $check = static function () use ($end, $directory, $beat): void {
+            self::checkResources($end, $directory);
+            $beat();
+        };
+        foreach ($this->form->reader()->messages($check) as $message) {
+            $check();
+            self::writeMessage($writer, $message);
         }
+        $writer->close();
         self::remove($work);
+        if (!is_file($path)) {
+            throw new RuntimeException('The file was not written.');
+        }
 
         return $path;
-    }
-
-    /** Removes what run() returned, with its directory. */
-    public static function discard(string $path): void
-    {
-        self::remove(dirname($path));
     }
 
     /**
@@ -203,11 +185,6 @@ class Exporter
         return str_pad((string)$number, max(2, strlen((string)$total)), '0', STR_PAD_LEFT);
     }
 
-    public function getMimeType(): string
-    {
-        return self::MIME_TYPES[$this->form->format];
-    }
-
     public static function writer(Module $module, BaseExportForm $form, string $directory): Writer
     {
         $images = new ImageStore($module, $directory, $form->withImages());
@@ -316,21 +293,7 @@ class Exporter
         return $formatter->asDate($day, 'medium');
     }
 
-    /**
-     * Files of exports that PHP or the server ended half way: they hold the
-     * conversation, and must not stay.
-     */
-    public static function removeLeftovers(): void
-    {
-        $root = Yii::getAlias(self::DIRECTORY);
-        foreach (glob($root . '/*') ?: [] as $old) {
-            if ((int)@filemtime($old) < time() - 86400) {
-                self::remove($old);
-            }
-        }
-    }
-
-    /** A file that cannot be removed now is removed by a later export. */
+    /** A file that cannot be removed now is removed later, see BulkStore::cleanUp(). */
     public static function remove(string $path): void
     {
         try {

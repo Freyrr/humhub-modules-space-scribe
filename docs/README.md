@@ -11,9 +11,10 @@ post to the last, it has to be a document.
 
 ## Features
 
-- **Export conversation**, right below *Stream* in the menu of every space,
-  without activating it space by space:
-  choose the format, optionally a period, and download the file.
+- **Export conversation**, in the menu behind the gear icon of every space,
+  without activating it space by space: choose the format, optionally a
+  period, and download the file. It is written in the background, so that a
+  large space does not end in a timeout either.
 - **Six formats.** PDF and Word to read and print, Markdown and text for
   notes and other tools, JSON and XML for programs, with the images inside
   them as Base64.
@@ -43,12 +44,14 @@ post to the last, it has to be a document.
 An export is a copy of what people wrote, outside HumHub: later deletions do
 not reach it. Whoever downloads one is responsible for it.
 
-- The file of a single export is deleted from the server as soon as it is
-  sent.
-- The export of several spaces stays on the server, outside the folders the
-  browser can reach, until its author deletes it or for 7 days. Only its
-  author can download it. Next to it is the id of its author and the ids and
-  names of the spaces.
+- **The members of a space are not informed about exports**, neither before
+  nor after. Where the law or your own rules ask for it, tell them yourself
+  that the owner and the administrators can export the conversation.
+- The exports stay on the server, outside the folders the browser can reach:
+  one of a single space for a day, one of several spaces for 7 days, or until
+  its author deletes it. They are deleted together with the account of their
+  author. Only the author can download them. Next to them are the id of the
+  author and the ids and names of the spaces.
 - Nothing is sent to other services, and pictures of other websites are never
   downloaded: they are written as links.
 

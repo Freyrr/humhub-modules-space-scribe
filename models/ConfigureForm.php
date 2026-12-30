@@ -18,7 +18,6 @@ class ConfigureForm extends Model
 {
     public $formats;
     public $maxEntries;
-    public $maxParallel;
     public $includeImages;
     public $paperSize;
     public $orientation;
@@ -44,7 +43,6 @@ class ConfigureForm extends Model
         parent::init();
         $this->formats = $this->module->getFormats();
         $this->maxEntries = $this->module->getMaxEntries();
-        $this->maxParallel = $this->module->getMaxParallel();
         $this->includeImages = $this->module->getIncludeImages();
         foreach (array_keys(DocumentStyle::DEFAULTS) as $name) {
             $this->$name = DocumentStyle::setting($this->module, $name);
@@ -59,10 +57,9 @@ class ConfigureForm extends Model
             ['formats', 'required', 'message' => Yii::t('SpaceScribeModule.base', 'Choose at least one format.')],
             ['formats', 'each', 'rule' => ['in', 'range' => Module::FORMATS]],
             // A forged request can send lists, which the form could not show again.
-            [['maxEntries', 'maxParallel', 'includeImages', ...array_keys(DocumentStyle::DEFAULTS)], 'filter', 'filter' => static fn($value) => $value === null || is_scalar($value) ? $value : '?'],
-            [['maxEntries', 'maxParallel', 'paperSize', 'orientation', 'margins', 'textSize', 'pageNumbers', 'embedLimit'], 'required'],
+            [['maxEntries', 'includeImages', ...array_keys(DocumentStyle::DEFAULTS)], 'filter', 'filter' => static fn($value) => $value === null || is_scalar($value) ? $value : '?'],
+            [['maxEntries', 'paperSize', 'orientation', 'margins', 'textSize', 'pageNumbers', 'embedLimit'], 'required'],
             ['maxEntries', 'integer', 'min' => 0, 'max' => 1000000],
-            ['maxParallel', 'integer', 'min' => 0, 'max' => 100],
             [['includeImages', 'cover', 'chapterBreak', 'index', 'description', 'separators'], 'boolean'],
             ['paperSize', 'in', 'range' => array_keys(self::paperSizeOptions())],
             ['orientation', 'in', 'range' => array_keys(self::orientationOptions())],
@@ -80,7 +77,6 @@ class ConfigureForm extends Model
         return [
             'formats' => Yii::t('SpaceScribeModule.base', 'Available formats'),
             'maxEntries' => Yii::t('SpaceScribeModule.base', 'Most content in one export'),
-            'maxParallel' => Yii::t('SpaceScribeModule.base', 'Most exports at the same time'),
             'includeImages' => Yii::t('SpaceScribeModule.base', 'Allow images in the files'),
             'paperSize' => Yii::t('SpaceScribeModule.base', 'Paper size'),
             'orientation' => Yii::t('SpaceScribeModule.base', 'Orientation'),
@@ -102,7 +98,6 @@ class ConfigureForm extends Model
     {
         return [
             'maxEntries' => Yii::t('SpaceScribeModule.base', 'Comments are not counted. Larger spaces are exported one period at a time. 0: no limit.'),
-            'maxParallel' => Yii::t('SpaceScribeModule.base', 'Of single spaces, on the whole platform. Those who come later are asked to try again after a few minutes. 0: no limit.'),
             'includeImages' => Yii::t('SpaceScribeModule.base', 'In PDF, Word, JSON and XML files. Without them the files are smaller and ready sooner; the images are listed as links.'),
             'headerText' => Yii::t('SpaceScribeModule.base', '{title} is the name of the space, {site} the one of the platform, {date} the day of the export. Empty: nothing.'),
             'footerText' => Yii::t('SpaceScribeModule.base', '{title} is the name of the space, {site} the one of the platform, {date} the day of the export. Empty: nothing.'),
@@ -174,7 +169,7 @@ class ConfigureForm extends Model
     /** Nothing stored: the defaults count, also those of a later version. */
     public function reset(): void
     {
-        foreach (['formats', 'maxEntries', 'maxParallel', 'includeImages', ...array_keys(DocumentStyle::DEFAULTS)] as $name) {
+        foreach (['formats', 'maxEntries', 'includeImages', ...array_keys(DocumentStyle::DEFAULTS)] as $name) {
             $this->module->settings->delete($name);
         }
         $this->init();
@@ -188,7 +183,6 @@ class ConfigureForm extends Model
         $settings = $this->module->settings;
         $settings->set('formats', implode(',', $this->formats));
         $settings->set('maxEntries', (int)$this->maxEntries);
-        $settings->set('maxParallel', (int)$this->maxParallel);
         $settings->set('includeImages', $this->includeImages ? 1 : 0);
         foreach (DocumentStyle::DEFAULTS as $name => $default) {
             $settings->set($name, is_int($default) ? (int)$this->$name : (string)$this->$name);

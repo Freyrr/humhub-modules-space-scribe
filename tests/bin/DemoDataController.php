@@ -18,6 +18,7 @@ use humhub\modules\user\models\User;
 use Yii;
 use yii\console\Controller;
 use yii\console\ExitCode;
+use yii\helpers\FileHelper;
 
 /**
  * Demo data for the development HumHub of tests/docker-compose.yml, used by
@@ -133,9 +134,11 @@ class DemoDataController extends Controller
         $form->clearErrors();
         memory_reset_peak_usage();
         $start = microtime(true);
-        $path = (new Exporter($module, $form))->run();
+        $directory = sys_get_temp_dir() . '/scribe-measure';
+        FileHelper::createDirectory($directory, 0700);
+        $path = (new Exporter($module, $form))->run($directory, static fn() => null);
         $this->stdout(sprintf("%-5s %6.1f s, peak %4d MB, file %5.1f MB, limit %s\n", $format, microtime(true) - $start, memory_get_peak_usage(true) >> 20, filesize($path) / 1048576, ini_get('memory_limit')));
-        Exporter::discard($path);
+        Exporter::remove($directory);
 
         return ExitCode::OK;
     }

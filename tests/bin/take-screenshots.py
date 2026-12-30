@@ -67,13 +67,24 @@ def export(driver, value, folder):
     driver.get(SPACE + '/space-scribe/space')
     time.sleep(1.5)
     driver.find_element(By.CSS_SELECTOR, f'#space-scribe-export input[value={value}]').click()
-    driver.find_element(By.CSS_SELECTOR, '#space-scribe-export button[type=submit]').click()
+    submit = driver.find_element(By.CSS_SELECTOR, '#space-scribe-export button[type=submit]')
+    driver.execute_script('arguments[0].scrollIntoView({block: "center", behavior: "instant"})', submit)
+    submit.click()
     for _ in range(60):
         time.sleep(0.5)
         files = list(folder.glob('*.' + value))
         if files:
             return files[0]
     raise RuntimeError('No download of ' + value)
+
+
+def delete_exports(driver):
+    """Those of the language before, on the page that is open."""
+    while driver.find_elements(By.CSS_SELECTOR, '#space-scribe-exports form button'):
+        driver.find_element(By.CSS_SELECTOR, '#space-scribe-exports form button').click()
+        time.sleep(1.5)
+        driver.find_element(By.CSS_SELECTOR, '.modal.show [data-modal-confirm]').click()
+        time.sleep(2.5)
 
 
 def choose(driver, names):
@@ -110,16 +121,20 @@ def run(lang, out_dir, exports):
         d.find_element(By.ID, 'login-button').click()
         time.sleep(2.5)
 
-        # From the stream to the page, with the entry of the menu.
+        # From the stream to the page, with the menu behind the gear icon.
         d.get(SPACE)
         time.sleep(2)
-        entries = d.find_elements(By.CSS_SELECTOR, '#space-main-menu a')
+        entries = d.find_elements(By.CSS_SELECTOR, '#space-header-controls-menu .dropdown-menu a')
+        d.find_element(By.CSS_SELECTOR, '#space-header-controls-menu .dropdown-toggle').click()
+        time.sleep(0.5)
         labels = [e.text.strip() for e in entries]
         print(lang, 'menu:', labels)
-        if labels[1] != entry:
-            raise RuntimeError('Not below the stream, or another language')
-        entries[1].click()
+        shoot(d, out_dir / 'menu.png')
+        # Without the rest of the stream.
+        Image.open(out_dir / 'menu.png').crop((0, 0, 1280, 720)).save(out_dir / 'menu.png', optimize=True)
+        entries[labels.index(entry)].click()
         time.sleep(2)
+        delete_exports(d)
         shoot(d, out_dir / 'export.png')
         d.get(BASE + '/space-scribe/admin')
         time.sleep(2)
@@ -129,12 +144,7 @@ def run(lang, out_dir, exports):
         # the result and a new choice.
         d.get(BASE + '/space-scribe/bulk')
         time.sleep(2)
-        # Without those of the language before.
-        while d.find_elements(By.CSS_SELECTOR, '#space-scribe-exports form button'):
-            d.find_element(By.CSS_SELECTOR, '#space-scribe-exports form button').click()
-            time.sleep(1.5)
-            d.find_element(By.CSS_SELECTOR, '.modal.show [data-modal-confirm]').click()
-            time.sleep(2.5)
+        delete_exports(d)
         choose(d, ['Website redesign', 'Announcements', 'Events'])
         d.find_element(By.CSS_SELECTOR, '#space-scribe-bulk input[value=pdf]').click()
         submit = d.find_element(By.CSS_SELECTOR, '#space-scribe-bulk button[type=submit]')

@@ -11,8 +11,8 @@
 
 ## Exporting a space
 
-Open the space and choose *Export conversation*, right below *Stream*. Every
-space has it as soon as the module is installed; you see it when you may
+Open the space and choose *Export conversation* in the menu behind the gear icon
+of its header. Every space has it as soon as the module is installed; you see it when you may
 export the space, see *Who can export*. If it is missing, the module was
 deactivated in the space (settings of the space, *Modules*) or by the
 administrators of the platform, or you do not have the permission.
@@ -22,11 +22,13 @@ administrators of the platform, or you do not have the permission.
    included, in your time zone, and count for the day the content was
    created; its comments come along whatever their date.
 3. **Include the comments** and **Include the images**.
-4. *Export*. The page says that the file is being prepared, and the download
-   starts when it is ready. Stay on the page until then: some thousands of
-   posts take about a minute. Clicking again changes nothing meanwhile; the
-   button can be used again when the download starts, or when the export
-   failed, with the reason on the page.
+4. *Export*. The queue of HumHub writes the file. Stay on the page, and the
+   download starts by itself when it is ready; or leave it, and come back for
+   the file: it is above the form, for you alone. Some thousands of posts take
+   about a minute. Clicking again changes nothing meanwhile.
+
+The file is kept on the server for a day, then it is deleted; *Delete* does it
+at once. *Cancel* stops an export that is not finished.
 
 The file has the name of the space with the date and the time to the second,
 such as `website-redesign-2026-12-28_22-45-12.pdf`: a later export never has
@@ -68,8 +70,9 @@ content. Pictures of other websites are written as links.
   conversation* to moderators and members. People who are not members, and
   guests, can never export.
 - Everybody exports **what they can see**, nothing else.
-- One export at a time for each user, and two on the whole platform: the
-  administrators can change that number in the settings.
+- The members of the space are **not informed** when somebody exports it.
+- One export at a time for each user. It is not possible while you act as
+  another user.
 - Content of users you have blocked is included: blocking hides it from your
   stream, but you may still open it, and an export is never cut silently.
 
@@ -93,10 +96,10 @@ PDF**. Closing the notice goes back to the form. For several spaces it lists
 the ones with such text.
 
 The search takes 20 seconds at most: in a very large export it can end
-before it finds the text, and the export then starts without the notice. As
-many searches as *Most exports at the same time* run together, beside the
-exports. When all are taken, the page waits for its turn for about 20 seconds;
-then, too, the export starts without the notice.
+before it finds the text, and the export then starts without the notice. Two
+searches run at a time on the whole platform. While others are searching, the
+page waits for its turn for about 20 seconds; then, too, the export starts
+without the notice.
 
 ## Exporting several spaces
 
@@ -114,7 +117,7 @@ Configure*, tab *Export spaces*.
 2. **Result**:
    - *One file for each space* in a ZIP file: `01-first-space.pdf`,
      `02-second-space.pdf`… and `index.txt`, which lists them with the
-     number of content. If a space cannot be exported, the others still are,
+     number of items. If a space cannot be exported, the others still are,
      and `index.txt` says so.
    - *One document*: an index, then the spaces one after the other. In PDF
      the index has page numbers and links, and the spaces are bookmarks; in
@@ -132,7 +135,8 @@ Good to know:
   and in the file;
 - the module does not have to be enabled in the spaces;
 - *Most content in one export* does not count here;
-- the result is deleted after 7 days, or when you delete it. Other
+- the result is deleted after 7 days, when you delete it, or together with
+  your account. Other
   administrators do not see it;
 - one at a time for each administrator. *Cancel* stops it;
 - it is not possible while you act as another user.
@@ -140,7 +144,9 @@ Good to know:
 ## Settings
 
 *Administration → Modules → Space Scribe → Configure*. They are the same for
-every export, and count from the next one. *Reset to defaults* puts all of them
+every export, and count from the next one. Margins, size of
+the text, page numbers and the texts at the top and at the bottom are in the
+section *Advanced*, which a click opens. *Reset to defaults* puts all of them
 back to the values below, after a confirmation; stored exports and the
 permissions of the spaces stay as they are.
 
@@ -148,7 +154,6 @@ permissions of the spaces stay as they are.
 | --- | --- | --- |
 | Available formats | all | |
 | Most content in one export | 5000 | Larger spaces are exported one period at a time. 0: no limit. |
-| Most exports at the same time | 2 | Of single spaces, on the whole platform: each one keeps a process of PHP busy. Who comes later is asked to try again. 0: no limit. Exports of several spaces run in the queue of HumHub and are not counted. |
 | Allow images in the files | yes | No: they are always listed as links. |
 | Description of the space below its name | yes | When the space has one. |
 | Index of the spaces at the beginning | yes | When a document holds several. |
@@ -167,18 +172,18 @@ permissions of the spaces stay as they are.
 
 ## Messages and what to do
 
-- *This export would hold … content; at most … are allowed.* Choose a shorter
+- *This export would hold … items; at most … are allowed.* Choose a shorter
   period, or ask an administrator to raise the limit.
 - *This export is too large for the server.* It needs more time, memory or
   disk than there is. Choose a shorter period, or leave out the images.
   `INSTALLATION.md` tells administrators which limits can be changed.
 - *Another export of yours is still running.* One runs at a time for each
-  user, for instance in another tab, or one whose page you left. Wait until
-  it is finished.
+  user, for instance in another space. Wait until it is finished, or
+  cancel it there.
 - *This content cannot be read because of an error.* In a file: the module
   this content belongs to failed. The rest of the export is complete.
-- *The links to HumHub in these files will not work.* On *Export spaces*: the
-  *Base URL* in *Administration → Settings → General* is missing or is a
+- *The links to HumHub in these files will not work.* Only system administrators
+  see it: the *Base URL* in *Administration → Settings → General* is missing or is a
   local address, such as `http://localhost`. Set the address the users open,
   then export again.
 - *Waiting for the background jobs of HumHub*, for more than some minutes:

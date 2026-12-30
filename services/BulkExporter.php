@@ -8,6 +8,7 @@ namespace humhub\modules\spaceScribe\services;
 
 use humhub\modules\space\models\Space;
 use humhub\modules\spaceScribe\models\BulkForm;
+use humhub\modules\spaceScribe\models\ExportForm;
 use humhub\modules\spaceScribe\Module;
 use humhub\modules\spaceScribe\writers\Writer;
 use humhub\modules\user\models\User;
@@ -19,8 +20,8 @@ use yii\helpers\Url;
 use ZipArchive;
 
 /**
- * Writes several spaces, in the order chosen: a ZIP with one file each, or
- * one document with a chapter each. Runs in the queue, as the user who asked
+ * Writes a single space, or several in the order chosen: a ZIP with one file
+ * each, or one document with a chapter each. Runs in the queue, as the user who asked
  * for it: it holds what that user can see, like every export.
  */
 class BulkExporter
@@ -51,12 +52,12 @@ class BulkExporter
         try {
             $this->store->update($this->state, ['status' => BulkStore::RUNNING]);
             $user = User::findOne(['id' => $state['userId']]);
-            if ($user === null || (int)$user->status !== User::STATUS_ENABLED || !$user->isSystemAdmin()) {
+            if ($user === null || (int)$user->status !== User::STATUS_ENABLED || ($state['space'] === null && !$user->isSystemAdmin())) {
                 throw new RuntimeException('The user is not an administrator any more.');
             }
             Yii::$app->user->setIdentity($user);
             Yii::$app->i18n->setUserLocale($user);
-            $this->write();
+            $state['space'] === null ? $this->write() : $this->writeSpace($this->space($state['space']));
         } catch (ExportCancelledException) {
             Exporter::remove($this->store->directory($token));
         } catch (Throwable $e) {
@@ -92,6 +93,19 @@ class BulkExporter
         }
     }
 
+    /** From the page of the space: the permission can be gone meanwhile. */
+    private function writeSpace(Space $space): void
+    {
+        if (!$this->module->canExport($space)) {
+            throw new RuntimeException('The user may not export the space any more.');
+        }
+        $form = new ExportForm($this->module, $space);
+        $form->setAttributes($this->state['options'], false);
+        $exporter = new Exporter($this->module, $form);
+        $path = $exporter->run($this->store->directory($this->state['token']), fn() => $this->beat());
+        $this->done(basename($path), $exporter->getFileName());
+    }
+
     private function write(): void
     {
         $this->end = Exporter::end($this->module->bulkMaxSeconds);
@@ -105,15 +119,20 @@ class BulkExporter
         $file = 'export.' . ($zipped ? 'zip' : $this->form->format);
         $zipped ? $this->writeZip($directory . '/' . $file) : $this->writeDocument($directory . '/' . $file);
         Exporter::remove($this->work);
+        $this->done($file, Yii::t('SpaceScribeModule.base', 'spaces') . '-' . Exporter::stamp() . '.' . ($zipped ? 'zip' : $this->form->format));
+    }
+
+    private function done(string $file, string $name): void
+    {
         clearstatcache();
-        $size = filesize($directory . '/' . $file);
+        $size = filesize($this->store->directory($this->state['token']) . '/' . $file);
         if (!$size) {
             throw new RuntimeException('The file was not written.');
         }
         $this->store->update($this->state, [
             'status' => BulkStore::DONE,
             'file' => $file,
-            'name' => Yii::t('SpaceScribeModule.base', 'spaces') . '-' . Exporter::stamp() . '.' . ($zipped ? 'zip' : $this->form->format),
+            'name' => $name,
             'size' => $size,
         ]);
     }

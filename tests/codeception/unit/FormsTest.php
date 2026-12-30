@@ -77,7 +77,7 @@ class FormsTest extends ScribeTestCase
     {
         $defaults = (new ConfigureForm($this->module()))->attributes;
         $form = new ConfigureForm($this->module());
-        $form->setAttributes(['formats' => ['md'], 'maxEntries' => 7, 'maxParallel' => 9, 'includeImages' => 0, 'paperSize' => 'letter', 'orientation' => 'landscape',
+        $form->setAttributes(['formats' => ['md'], 'maxEntries' => 7, 'includeImages' => 0, 'paperSize' => 'letter', 'orientation' => 'landscape',
             'margins' => 'wide', 'textSize' => 'large', 'pageNumbers' => 'none', 'cover' => 1, 'headerText' => 'x', 'footerText' => '', 'chapterBreak' => 0,
             'index' => 0, 'description' => 0, 'separators' => 0, 'embedLimit' => 9]);
         $this->assertTrue($form->save(), json_encode($form->errors));

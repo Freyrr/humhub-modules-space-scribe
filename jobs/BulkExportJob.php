@@ -13,7 +13,7 @@ use Throwable;
 use Yii;
 
 /**
- * Writes an export of several spaces.
+ * Writes an export, of a single space or of several.
  */
 class BulkExportJob extends LongRunningActiveJob
 {

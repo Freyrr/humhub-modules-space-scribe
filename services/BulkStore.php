@@ -6,6 +6,7 @@
 
 namespace humhub\modules\spaceScribe\services;
 
+use humhub\modules\spaceScribe\jobs\BulkExportJob;
 use humhub\modules\spaceScribe\Module;
 use RuntimeException;
 use Throwable;
@@ -13,14 +14,15 @@ use Yii;
 use yii\helpers\FileHelper;
 
 /**
- * The exports of several spaces: one directory each, with the finished file
+ * The exports, of a single space or of several: one directory each, with the finished file
  * and state.json, which tells the page how far the job is.
  *
  * They are files and not a table because they only live for some days, and
  * the file itself has to be there anyway.
  *
- * State: token, userId, createdAt, updatedAt, status (STATUS_*), options (the
- * attributes of BulkForm), spaces (id, name, count, problem), current (how
+ * State: token, userId, space (the id, for an export from the page of a single
+ * space; null for the others), createdAt, updatedAt, status (STATUS_*), options (the
+ * attributes of the form), spaces (id, name, count, problem), current (how
  * many spaces are finished), file, name, size, error.
  */
 class BulkStore
@@ -55,17 +57,50 @@ class BulkStore
     }
 
     /** @return array the state of the new export */
-    public function create(int $userId, array $options, array $spaces): array
+    public function create(int $userId, array $options, array $spaces, ?int $space = null): array
     {
         $token = Yii::$app->security->generateRandomString(32);
         FileHelper::createDirectory($this->directory($token), 0700);
         $state = [
-            'token' => $token, 'userId' => $userId, 'createdAt' => time(), 'updatedAt' => time(), 'status' => self::WAITING,
+            'token' => $token, 'userId' => $userId, 'space' => $space, 'createdAt' => time(), 'updatedAt' => time(), 'status' => self::WAITING,
             'options' => $options, 'spaces' => $spaces, 'current' => 0, 'file' => null, 'name' => null, 'size' => 0, 'error' => null,
         ];
         $this->write($state);
 
         return $state;
+    }
+
+    /**
+     * Gives an export to the queue. Each user has one at a time from the pages
+     * of the spaces, and one of several spaces.
+     *
+     * @return bool false when another one is not finished yet
+     */
+    public function start(int $userId, array $options, array $spaces, ?int $space = null): bool
+    {
+        $lock = ExportSlots::name('user-' . $userId);
+        if (!Yii::$app->mutex->acquire($lock, 5)) {
+            return false;
+        }
+        $state = null;
+        try {
+            foreach ($this->findAll($userId) as $other) {
+                if (isset($other['space']) === ($space !== null) && in_array($other['status'], [self::WAITING, self::RUNNING], true)) {
+                    return false;
+                }
+            }
+            $state = $this->create($userId, $options, $spaces, $space);
+            Yii::$app->queue->push(new BulkExportJob(['token' => $state['token']]));
+
+            return true;
+        } catch (Throwable $e) {
+            if ($state !== null) {
+                $this->delete($state['token']);
+            }
+            throw $e;
+        } finally {
+            Yii::$app->mutex->release($lock);
+        }
     }
 
     /** @return array|null null when it does not exist (any more) */
@@ -84,6 +119,8 @@ class BulkStore
         if (!is_array($state) || ($state['token'] ?? null) !== $token || !isset($state['userId'], $state['status'], $state['updatedAt'], $state['spaces'], $state['options'])) {
             return null;
         }
+        // Version 1.0.0 had only those of several spaces.
+        $state += ['space' => null];
         $silence = time() - $state['updatedAt'];
         if (($state['status'] === self::RUNNING && $silence > self::SILENCE) || ($state['status'] === self::WAITING && $silence > self::NEVER_STARTED)) {
             $state['status'] = self::FAILED;
@@ -138,6 +175,25 @@ class BulkStore
         }
     }
 
+    /** All the exports of a user. */
+    public function deleteAll(int $userId): void
+    {
+        foreach ($this->findAll($userId) as $state) {
+            $this->delete($state['token']);
+        }
+    }
+
+    /** @return int when it is certainly deleted: the clean-up runs once a day */
+    public function deletedAt(array $state): int
+    {
+        return $state['updatedAt'] + ($this->days($state) + 1) * 86400;
+    }
+
+    private function days(?array $state): int
+    {
+        return isset($state['space']) ? $this->module->singleDays : $this->module->bulkDays;
+    }
+
     /** Removes what is too old, also directories left without a state. */
     public function cleanUp(): void
     {
@@ -147,7 +203,7 @@ class BulkStore
                 continue;
             }
             $since = $state['updatedAt'] ?? (int)@filemtime($path);
-            if ($since < time() - $this->module->bulkDays * 86400) {
+            if ($since < time() - $this->days($state) * 86400) {
                 Exporter::remove($path);
             }
         }

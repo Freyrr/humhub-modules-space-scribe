@@ -13,7 +13,7 @@ use DOMDocument;
 use humhub\modules\comment\models\Comment;
 use humhub\modules\content\models\Content;
 use humhub\modules\content\models\ContentContainerPermission;
-use humhub\modules\space\widgets\Menu;
+use humhub\modules\space\widgets\HeaderControlsMenu;
 use humhub\modules\spaceScribe\Events;
 use humhub\modules\spaceScribe\jobs\BulkExportJob;
 use humhub\modules\spaceScribe\models\BulkForm;
@@ -38,10 +38,6 @@ class RobustnessTest extends ScribeTestCase
     protected function _after()
     {
         BrokenContent::$viewFails = false;
-        $root = Yii::getAlias(Exporter::DIRECTORY);
-        if (is_file($root)) {
-            unlink($root);
-        }
         parent::_after();
     }
 
@@ -119,14 +115,13 @@ class RobustnessTest extends ScribeTestCase
         Exporter::$spareMemory = PHP_INT_MAX;
         try {
             $stopped = false;
-            (new Exporter($this->module(), $this->form(['format' => Module::FORMAT_MD])))->run();
+            $this->write($this->form(['format' => Module::FORMAT_MD]));
         } catch (ExportTooLargeException) {
             $stopped = true;
         } finally {
             Exporter::$spareMemory = $spare;
         }
         $this->assertTrue($stopped);
-        $this->assertSame([], glob(Yii::getAlias(Exporter::DIRECTORY) . '/*'));
     }
 
     /** With real memory: what PHP has reserved counts, what it can use again does not. */
@@ -171,20 +166,14 @@ class RobustnessTest extends ScribeTestCase
         }
     }
 
-    public function testFilesOfInterruptedExportsAreRemoved()
+    /** Version 1.0.0 had a folder of its own for the exports of single spaces. */
+    public function testTheFolderOfTheFirstVersionIsRemoved()
     {
-        $this->post('Post');
-        $root = Yii::getAlias(Exporter::DIRECTORY);
-        @mkdir($root . '/old', 0700, true);
-        touch($root . '/old/document.xml');
-        touch($root . '/old', time() - 90000);
-        touch($root . '/old.pdf', time() - 90000);
-        touch($root . '/running.pdf');
+        $root = Yii::getAlias(Exporter::OLD_DIRECTORY);
+        @mkdir($root . '/old/work', 0700, true);
+        touch($root . '/old/export.pdf');
         Events::onCronDailyRun(new Event());
-        $this->assertSame([$root . '/running.pdf'], glob($root . '/*'));
-        touch($root . '/running.pdf', time() - 90000);
-        // export() checks that the directory is empty afterwards.
-        $this->export(['format' => Module::FORMAT_MD]);
+        $this->assertDirectoryDoesNotExist($root);
     }
 
     /**
@@ -199,57 +188,50 @@ class RobustnessTest extends ScribeTestCase
         $post = $this->post('Words', '2026-03-01 10:00:00', ['visibility' => Content::VISIBILITY_PUBLIC]);
         $this->attach($post, 'a.png', 'image/png', $this->png());
         $module = $this->module();
-        $single = Yii::getAlias(Exporter::DIRECTORY);
-        $bulk = Yii::getAlias($module->bulkDirectory);
+        $root = Yii::getAlias($module->bulkDirectory);
         $umask = umask(0);
         $seen = 0;
-        $check = function () use ($single, $bulk, &$seen): void {
+        $check = function () use ($root, &$seen): void {
             clearstatcache();
-            foreach ([$single, $bulk] as $root) {
-                foreach (glob($root . '/*') ?: [] as $path) {
-                    $this->assertDirectoryExists($path);
-                    $this->assertSame('0700', substr(sprintf('%o', fileperms($path)), -4), $path);
-                    $seen += count(glob($path . '/*'));
-                }
+            foreach (glob($root . '/*') ?: [] as $path) {
+                $this->assertDirectoryExists($path);
+                $this->assertSame('0700', substr(sprintf('%o', fileperms($path)), -4), $path);
+                $seen += count(glob($path . '/*'));
             }
         };
         try {
-            foreach ([$single, $bulk] as $root) {
-                FileHelper::removeDirectory($root);
-                mkdir($root);
-                chmod($root, 0777);
-            }
-            Event::on(Content::class, Content::EVENT_AFTER_FIND, $check);
-            foreach (Module::FORMATS as $format) {
-                $seen = 0;
-                $path = (new Exporter($module, $this->form(['format' => $format])))->run();
-                $this->assertGreaterThan(0, $seen, $format);
-                $check();
-                $this->assertFileExists($path);
-                // Only the file is left of what it took to write it.
-                $this->assertSame([$path], glob(dirname($path) . '/*'), $format);
-                Exporter::discard($path);
-                $this->assertSame([], glob($single . '/*'), $format);
-            }
+            FileHelper::removeDirectory($root);
+            mkdir($root);
+            chmod($root, 0777);
             // Only system administrators export several spaces.
             $this->becomeUser('Admin');
+            $this->space()->addMember(1);
+            $this->space()->setAdmin(1);
+            Event::on(Content::class, Content::EVENT_AFTER_FIND, $check);
             $store = new BulkStore($module);
+            $entries = $this->form()->entries();
+            $exports = array_map(static fn($format) => [['format' => $format, 'comments' => 1, 'images' => 1], (int)$entries[0]['id']], Module::FORMATS);
             foreach ([BulkForm::LAYOUT_ZIP, BulkForm::LAYOUT_DOCUMENT] as $layout) {
-                $form = new BulkForm($module);
-                $form->setAttributes(['format' => Module::FORMAT_DOCX, 'layout' => $layout, 'spaces' => [$this->space()->id], 'comments' => 1, 'images' => 1], false);
-                $state = $store->create((int)Yii::$app->user->id, $form->options(), $form->entries());
+                $exports[] = [['format' => Module::FORMAT_DOCX, 'layout' => $layout, 'comments' => 1, 'images' => 1], null];
+            }
+            foreach ($exports as [$options, $space]) {
+                $state = $store->create(1, $options, $entries, $space);
                 $seen = 0;
                 (new BulkExportJob(['token' => $state['token']]))->run();
-                $this->assertSame(BulkStore::DONE, $store->find($state['token'])['status'], json_encode($store->find($state['token'])));
+                $state = $store->find($state['token']);
+                $this->assertSame(BulkStore::DONE, $state['status'], json_encode($state));
                 $this->assertGreaterThan(0, $seen);
                 $check();
+                // Only the file is left of what it took to write it.
+                $directory = $store->directory($state['token']);
+                $this->assertEqualsCanonicalizing([$directory . '/' . $state['file'], $directory . '/state.json'], glob($directory . '/*'));
                 $store->delete($state['token']);
+                $this->assertDirectoryDoesNotExist($directory);
             }
         } finally {
             Event::off(Content::class, Content::EVENT_AFTER_FIND, $check);
             umask($umask);
-            FileHelper::removeDirectory($single);
-            FileHelper::removeDirectory($bulk);
+            FileHelper::removeDirectory($root);
         }
     }
 
@@ -269,11 +251,13 @@ class RobustnessTest extends ScribeTestCase
 
     public function testTheMenuSurvivesAnyFailure()
     {
-        Events::onSpaceMenuInit(new Event());
-        Events::onSpaceMenuInit(new Event(['sender' => $this]));
-        $menu = (new \ReflectionClass(Menu::class))->newInstanceWithoutConstructor();
+        Events::onSpaceHeaderControlsMenuInit(new Event());
+        Events::onSpaceHeaderControlsMenuInit(new Event(['sender' => $this]));
+        $menu = (new \ReflectionClass(HeaderControlsMenu::class))->newInstanceWithoutConstructor();
         // Not initialised: reading the space of this menu can fail.
-        Events::onSpaceMenuInit(new Event(['sender' => $menu]));
+        Events::onSpaceHeaderControlsMenuInit(new Event(['sender' => $menu]));
+        Events::onUserDelete(new Event());
+        Events::onUserDelete(new Event(['sender' => $this]));
         $this->assertTrue(true);
     }
 
@@ -365,13 +349,13 @@ class RobustnessTest extends ScribeTestCase
         $module->settings->set('formats', 'md');
         $this->space()->getPermissionManager()->setGroupState('member', new ExportConversation(), 1);
         $this->assertNotNull(ContentContainerPermission::findOne(['module_id' => 'space-scribe']));
-        @mkdir(Yii::getAlias(Exporter::DIRECTORY) . '/left', 0700, true);
+        @mkdir(Yii::getAlias(Exporter::OLD_DIRECTORY) . '/left', 0700, true);
         try {
             $module->disable();
             foreach (['setting', 'contentcontainer_setting', 'contentcontainer_module', 'contentcontainer_permission', 'module_enabled'] as $table) {
                 $this->assertSame(0, (int)(new Query())->from($table)->where(['module_id' => 'space-scribe'])->count(), $table);
             }
-            $this->assertDirectoryDoesNotExist(Yii::getAlias(Exporter::DIRECTORY));
+            $this->assertDirectoryDoesNotExist(Yii::getAlias(Exporter::OLD_DIRECTORY));
         } finally {
             Yii::$app->moduleManager->flushCache();
             $module->enable();
@@ -393,9 +377,9 @@ class RobustnessTest extends ScribeTestCase
             gc_mem_caches();
             memory_reset_peak_usage();
             $before = memory_get_usage();
-            $path = (new Exporter($this->module(), $this->form(['format' => $format])))->run();
+            $path = $this->write($this->form(['format' => $format]));
             $this->assertGreaterThan(100000, filesize($path));
-            Exporter::discard($path);
+            Exporter::remove(dirname($path));
             // All together they take more than 300 MB.
             $this->assertLessThan(64 * 1048576, memory_get_peak_usage() - $before, $format);
         }

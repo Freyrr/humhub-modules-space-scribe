@@ -5,18 +5,22 @@
  */
 
 use humhub\components\View;
-use humhub\helpers\Html;
+use humhub\widgets\bootstrap\Tabs;
 
 /* @var $this View */
 /* @var $active string */
 
-$tabs = ['admin' => [Yii::t('SpaceScribeModule.base', 'Settings'), ['/space-scribe/admin']]];
+$items = [[
+    'label' => Yii::t('SpaceScribeModule.base', 'Settings'),
+    'url' => ['/space-scribe/admin'],
+    'active' => $active === 'admin',
+]];
 if (Yii::$app->user->isAdmin()) {
-    $tabs['bulk'] = [Yii::t('SpaceScribeModule.base', 'Export spaces'), ['/space-scribe/bulk']];
+    $items[] = [
+        'label' => Yii::t('SpaceScribeModule.base', 'Export spaces'),
+        'url' => ['/space-scribe/bulk'],
+        'active' => $active === 'bulk',
+    ];
 }
 ?>
-<ul class="nav nav-tabs mb-3">
-    <?php foreach ($tabs as $id => [$label, $route]): ?>
-        <li class="nav-item"><?= Html::a(Html::encode($label), $route, ['class' => 'nav-link' . ($id === $active ? ' active' : ''), 'aria-current' => $id === $active ? 'page' : null]) ?></li>
-    <?php endforeach ?>
-</ul>
+<?= Tabs::widget(['items' => $items, 'renderTabContent' => false, 'options' => ['class' => 'mb-3']]) ?>

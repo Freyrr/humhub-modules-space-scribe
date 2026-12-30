@@ -19,6 +19,7 @@ use humhub\modules\spaceScribe\services\DocumentStyle;
 use humhub\modules\spaceScribe\services\Exporter;
 use tests\codeception\_support\HumHubDbTestCase;
 use Yii;
+use yii\helpers\FileHelper;
 
 /**
  * Base of the unit tests: the module enabled in space 2, whose only content
@@ -99,16 +100,25 @@ abstract class ScribeTestCase extends HumHubDbTestCase
         return $form;
     }
 
+    /** @return string the path of the file, alone in a directory of its own */
+    protected function write(ExportForm $form): string
+    {
+        $directory = sys_get_temp_dir() . '/scribe-' . uniqid('', true);
+        FileHelper::createDirectory($directory, 0700);
+
+        return (new Exporter($this->module(), $form))->run($directory, static fn() => null);
+    }
+
     /** @return string the bytes of the exported file */
     protected function export(array $values): string
     {
         $form = $this->form($values);
         $this->assertTrue($form->validate(), json_encode($form->getErrors()));
-        $path = (new Exporter($this->module(), $form))->run();
+        $path = $this->write($form);
         $data = file_get_contents($path);
-        Exporter::discard($path);
-        // Nothing of the conversation stays on the server.
-        $this->assertSame([], glob(Yii::getAlias('@runtime/space-scribe') . '/*'));
+        // Nothing is left of what it took to write it.
+        $this->assertSame([$path], glob(dirname($path) . '/*'));
+        Exporter::remove(dirname($path));
 
         return $data;
     }

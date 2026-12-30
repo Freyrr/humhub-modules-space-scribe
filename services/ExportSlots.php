@@ -6,51 +6,37 @@
 
 namespace humhub\modules\spaceScribe\services;
 
-use humhub\modules\spaceScribe\Module;
 use Yii;
 
 /**
- * The exports that run in the web server at the same time: one for each user,
- * and a few on the whole platform, as each keeps a process of PHP busy. The
- * searches of RightToLeft have as many places of their own.
- * Exports of several spaces run in the queue, which has its own number.
+ * The searches of RightToLeft that run in the web server at the same time: one
+ * for each user, and a few on the whole platform, as each keeps a process of
+ * PHP busy. The exports run in the queue, which has its own number.
  *
  * The locks belong to the connection to the database: they end with it, also
  * when PHP is stopped half way.
  */
 final class ExportSlots
 {
-    /** The user has another export running. */
-    public const BUSY_USER = 'user';
-    /** The platform has no place left. */
-    public const BUSY_PLATFORM = 'platform';
+    private const PLACES = 2;
 
     /** @var string[] */
     private array $locks = [];
 
-    /** @param string $kind each kind has places of its own */
-    public function __construct(private readonly Module $module, private readonly string $kind = '')
+    /** @return bool whether it is possible now */
+    public function take(int $userId): bool
     {
-    }
-
-    /** @return string|null why it is not possible now; null when it is */
-    public function take(int $userId): ?string
-    {
-        if (!$this->lock('user-' . $userId)) {
-            return self::BUSY_USER;
+        if (!$this->lock('search-user-' . $userId)) {
+            return false;
         }
-        $places = $this->module->getMaxParallel();
-        for ($i = 1; $i <= $places; $i++) {
-            if ($this->lock('place-' . $i)) {
-                return null;
+        for ($i = 1; $i <= self::PLACES; $i++) {
+            if ($this->lock('search-place-' . $i)) {
+                return true;
             }
-        }
-        if ($places === 0) {
-            return null;
         }
         $this->release();
 
-        return self::BUSY_PLATFORM;
+        return false;
     }
 
     public function release(): void
@@ -63,7 +49,7 @@ final class ExportSlots
 
     private function lock(string $name): bool
     {
-        $name = self::name($this->kind . $name);
+        $name = self::name($name);
         if (!Yii::$app->mutex->acquire($name)) {
             return false;
         }

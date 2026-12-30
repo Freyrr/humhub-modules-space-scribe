@@ -7,6 +7,7 @@
  */
 humhub.module('spaceScribe', function (module, require, $) {
     var timer = null;
+    var polls = 0;
 
     var initList = function (list) {
         var box = function (row) {
@@ -198,21 +199,12 @@ humhub.module('spaceScribe', function (module, require, $) {
         update();
     };
 
-    /**
-     * A second click while the file is written would make the browser drop
-     * the first request, and with it the file. So the form is sent once, until
-     * the download starts, which a cookie tells, or another page is shown.
-     */
-    var COOKIE = 'space-scribe-download=';
-    var waiting = null;
-
+    /** The form is sent once, however often the button is clicked. */
     var working = function (form, on) {
         form.dataset.scribeWorking = on ? '1' : '';
         $(form).find('[type=submit]').prop('disabled', on);
-        $(form).find('#space-scribe-preparing').toggleClass('d-none', !on);
     };
     var free = function (form) {
-        clearInterval(waiting);
         delete form.dataset.scribeSent;
         working(form, false);
     };
@@ -242,22 +234,6 @@ humhub.module('spaceScribe', function (module, require, $) {
             return;
         }
         form.dataset.scribeSent = '1';
-        if ($(form).find('#space-scribe-preparing').length) {
-            var token = Array.from(crypto.getRandomValues(new Uint8Array(16)), function (byte) {
-                return byte.toString(16).padStart(2, '0');
-            }).join('');
-            $(form).find('[name=download]').remove();
-            $('<input type="hidden" name="download">').val(token).appendTo(form);
-            clearInterval(waiting);
-            var end = Date.now() + 1200000;
-            waiting = setInterval(function () {
-                if (Date.now() > end || document.cookie.split('; ').some(function (cookie) {
-                    return cookie.indexOf(COOKIE) === 0 && cookie.indexOf(token) > 0;
-                })) {
-                    free(form);
-                }
-            }, 500);
-        }
         working(form, true);
     };
     $(document).on('submit', 'form[data-once]', sent);
@@ -357,9 +333,19 @@ humhub.module('spaceScribe', function (module, require, $) {
         };
     };
 
+    /** The export of a single space that has just ended. */
+    var download = function (exports) {
+        var ready = exports.find('.space-scribe-export').first().find('a[data-download]');
+        if (ready.length) {
+            window.location.href = ready.attr('href');
+        }
+    };
+
     /** Only the exports are loaded again: the form keeps what was chosen. */
     var watch = function () {
         clearTimeout(timer);
+        // Most exports of a single space take only seconds.
+        var wait = polls++ < 5 ? 1500 : 4000;
         if (!$('#space-scribe-exports[data-running]').length) {
             return;
         }
@@ -370,12 +356,13 @@ humhub.module('spaceScribe', function (module, require, $) {
                 if (fresh.length && !$('.modal.show').length) {
                     $('#space-scribe-exports').replaceWith(fresh);
                     if (!fresh.is('[data-running]')) {
+                        download(fresh);
                         // Told once, when it has ended.
                         $('#space-scribe-status').text(fresh.find('.space-scribe-export-text').first().text().replace(/\s+/g, ' ').trim());
                     }
                 }
             }).always(watch);
-        }, 4000);
+        }, wait);
     };
 
     var init = function () {
@@ -388,6 +375,9 @@ humhub.module('spaceScribe', function (module, require, $) {
         $('form[data-check]').each(function () {
             initNotice(this);
         });
+        // The queue can be faster than the page.
+        download($('#space-scribe-exports[data-started]:not([data-running])').removeAttr('data-started'));
+        polls = 0;
         watch();
     };
 
@@ -405,7 +395,6 @@ humhub.module('spaceScribe', function (module, require, $) {
         initOnPjaxLoad: true,
         unload: function () {
             clearTimeout(timer);
-            clearInterval(waiting);
         }
     });
 });

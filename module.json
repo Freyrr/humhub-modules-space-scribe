@@ -1,6 +1,6 @@
 {
     "id": "space-scribe",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "name": "Space Scribe",
     "description": "Space Scribe exports the conversation of a space as a file, from the oldest post to the newest, with comments and images. The formats are PDF, Word (DOCX), Markdown, text, JSON and XML. Everybody finds in the file only what they can see in HumHub. System administrators can export several spaces at once.",
     "humhub": {
@@ -22,6 +22,7 @@
     ],
     "screenshots": [
         "resources/screenshots/export.png",
+        "resources/screenshots/menu.png",
         "resources/screenshots/pdf.png",
         "resources/screenshots/spaces.png",
         "resources/screenshots/settings.png",

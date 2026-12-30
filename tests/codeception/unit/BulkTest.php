@@ -18,6 +18,7 @@ use humhub\modules\spaceScribe\models\SpaceList;
 use humhub\modules\spaceScribe\Module;
 use humhub\modules\spaceScribe\services\BulkStore;
 use humhub\modules\spaceScribe\services\ExportCancelledException;
+use humhub\modules\spaceScribe\services\Exporter;
 use humhub\modules\user\models\User;
 use spaceScribe\ScribeTestCase;
 use Yii;
@@ -438,5 +439,116 @@ class BulkTest extends ScribeTestCase
             Yii::$app->params = $params;
             Yii::$app->request->hostInfo = $host;
         }
+    }
+
+    /** At once, not after some days; those of the others stay. */
+    public function testTheExportsGoWithTheirUser()
+    {
+        $delete = [
+            // The user stays in the database without their data.
+            'soft' => static fn(User $user) => $user->softDelete(),
+            'hard' => static fn(User $user) => $user->delete(),
+        ];
+        foreach ($delete as $how => $run) {
+            $user = new User(['username' => 'scribe' . $how, 'email' => $how . '@example.com', 'status' => User::STATUS_ENABLED]);
+            $this->assertTrue($user->save(), json_encode($user->getErrors()));
+            $kept = $this->create(['spaces' => [1], 'format' => 'md']);
+            $options = $kept['options'];
+            $done = $this->store()->create((int)$user->id, $options, $kept['spaces']);
+            $this->store()->update($done, ['status' => BulkStore::DONE]);
+            $running = $this->store()->create((int)$user->id, $options, $kept['spaces']);
+            $this->store()->update($running, ['status' => BulkStore::RUNNING]);
+            $this->assertCount(2, $this->store()->findAll((int)$user->id));
+
+            $run($user);
+            $this->assertSame([], $this->store()->findAll((int)$user->id), $how);
+            $this->assertDirectoryDoesNotExist($this->store()->directory($done['token']));
+            $this->assertNotNull($this->store()->find($kept['token']));
+            // The job of the other one notices it.
+            try {
+                $stopped = false;
+                $this->store()->update($running, []);
+            } catch (ExportCancelledException) {
+                $stopped = true;
+            }
+            $this->assertTrue($stopped);
+        }
+    }
+
+    /** From the page of a space, for who may export it there. */
+    public function testASingleSpaceInTheQueue()
+    {
+        $space = Space::findOne(['id' => 2]);
+        $space->moduleManager->enable('space-scribe');
+        $user = User::findOne(['id' => 2]);
+        $options = ['format' => 'md', 'from' => null, 'to' => null, 'comments' => 1, 'images' => 0];
+        $entries = [['id' => 2, 'name' => $space->name, 'count' => 0, 'problem' => null]];
+        $create = fn() => $this->store()->create((int)$user->id, $options, $entries, 2);
+
+        $state = $this->finish($create());
+        $this->assertSame(BulkStore::DONE, $state['status'], json_encode($state));
+        $this->assertStringContainsString('Text of 2', $this->data($state));
+        $this->assertStringNotContainsString('Text of 1', $this->data($state));
+        $this->assertMatchesRegularExpression('/^space-2-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.md$/', $state['name']);
+
+        // Deleted after a day, those of several spaces after a week.
+        $path = $this->store()->directory($state['token']) . '/state.json';
+        $this->assertSame($state['updatedAt'] + 2 * 86400, $this->store()->deletedAt($state));
+        file_put_contents($path, json_encode(['updatedAt' => time() - 90000] + $state));
+        $several = $this->create(['spaces' => [1], 'format' => 'md']);
+        file_put_contents($this->store()->directory($several['token']) . '/state.json', json_encode(['updatedAt' => time() - 90000, 'status' => BulkStore::DONE] + $several));
+        $this->store()->cleanUp();
+        $this->assertNull($this->store()->find($state['token']));
+        $this->assertNotNull($this->store()->find($several['token']));
+
+        // The permission is asked again when the job runs.
+        $state = $create();
+        $space->moduleManager->disable('space-scribe');
+        Yii::$app->runtimeCache->flush();
+        $this->assertSame(BulkStore::FAILED, $this->finish($state)['status']);
+        // Loaded again: in HumHub 1.19.0 the object still believes it is enabled.
+        $this->assertTrue(Space::findOne(['id' => 2])->moduleManager->enable('space-scribe'));
+        Yii::$app->runtimeCache->flush();
+
+        // Too large, with nothing left but the state.
+        $spare = Exporter::$spareMemory;
+        try {
+            Exporter::$spareMemory = PHP_INT_MAX;
+            $state = $this->finish($create());
+        } finally {
+            Exporter::$spareMemory = $spare;
+        }
+        $this->assertSame([BulkStore::FAILED, 'large'], [$state['status'], $state['error']]);
+        $this->assertCount(1, glob($this->store()->directory($state['token']) . '/*'));
+    }
+
+    /** States of version 1.0.0 do not know single spaces. */
+    public function testStatesOfTheFirstVersion()
+    {
+        $state = $this->create(['spaces' => [1], 'format' => 'md']);
+        unset($state['space']);
+        file_put_contents($this->store()->directory($state['token']) . '/state.json', json_encode($state));
+        $this->assertNull($this->store()->find($state['token'])['space']);
+        $this->assertSame(BulkStore::DONE, $this->finish($state)['status']);
+    }
+
+    public function testOneExportAtATimeForEachUser()
+    {
+        $start = fn(int $user, ?int $space) => $this->store()->start($user, ['format' => 'md', 'layout' => 'zip'], [['id' => 1, 'name' => 'x', 'count' => 0, 'problem' => null]], $space);
+        foreach ([null, 1] as $space) {
+            // The tests can run a job at once: it is put back to the queue.
+            $waiting = function () use ($start, $space): void {
+                $this->assertTrue($start(1, $space));
+                foreach ($this->store()->findAll(1) as $state) {
+                    $this->store()->update($state, ['status' => BulkStore::WAITING]);
+                }
+            };
+            $waiting();
+            $this->assertFalse($start(1, $space));
+            $this->assertTrue($start(2, $space));
+        }
+        $this->store()->deleteAll(1);
+        $this->assertTrue($start(1, 1));
+        $this->assertTrue($start(1, null));
     }
 }

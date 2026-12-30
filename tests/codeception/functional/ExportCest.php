@@ -12,7 +12,6 @@ use humhub\modules\spaceScribe\models\SpaceList;
 use humhub\modules\space\models\Space;
 use humhub\modules\spaceScribe\jobs\BulkExportJob;
 use humhub\modules\spaceScribe\services\BulkStore;
-use humhub\modules\spaceScribe\services\Exporter;
 use humhub\modules\spaceScribe\services\ExportSlots;
 use spaceScribe\FunctionalTester;
 use Yii;
@@ -46,6 +45,7 @@ class ExportCest
     {
         Yii::$app->db->createCommand()->delete('contentcontainer_module', ['module_id' => 'space-scribe'])->execute();
         Yii::$app->getModule('space-scribe')->settings->delete('formats');
+        FileHelper::removeDirectory(Yii::getAlias(Yii::$app->getModule('space-scribe')->bulkDirectory));
         Yii::$app->runtimeCache->flush();
     }
 
@@ -54,13 +54,16 @@ class ExportCest
         return Space::findOne(['id' => $id])->guid;
     }
 
-    public function testTheEntryIsRightBelowTheStream(FunctionalTester $I): void
+    public function testTheEntryIsInTheMenuOfTheGear(FunctionalTester $I): void
     {
         $I->amUser1();
         // Not amOnSpace(): it loads the fixtures of the spaces again.
         $I->amOnRoute('/space/space', ['cguid' => $this->guid(2)]);
-        $entries = $I->grabMultiple('#space-main-menu a', 'href');
-        if (!str_contains($entries[0], 'space%2Fspace%2Fhome') || !str_contains($entries[1], 'space-scribe%2Fspace')) {
+        $I->seeElement('#space-main-menu');
+        $I->dontSeeElement('#space-main-menu a[href*="space-scribe"]');
+        $entries = $I->grabMultiple('#space-header-controls-menu a', 'href');
+        // Behind the settings of the space, before those of the membership.
+        if (!str_contains($entries[3], 'manage%2Fmodule') || !str_contains($entries[4], 'space-scribe%2Fspace')) {
             throw new \RuntimeException('Wrong order: ' . implode(' ', $entries));
         }
         $I->click('Export conversation');
@@ -116,37 +119,93 @@ class ExportCest
         ContentContainerModuleManager::setDefaultState(Space::class, 'space-scribe', ContentContainerModuleState::STATE_ENABLED);
     }
 
-    /** The cookie that tells the page that the download has started. */
-    public function testThePageLearnsOfTheDownload(FunctionalTester $I): void
+    /** @return string the token of the only export of User1 */
+    private function token(): string
     {
-        $I->amUser1();
-        foreach (['abcdef0123456789' => true, 'x' => false, "abcdefgh1234\r\nx" => false] as $download => $expected) {
-            Yii::$app->response->cookies->removeAll();
-            $I->amOnRoute('/space-scribe/space/index', ['cguid' => $this->guid(2)]);
-            $I->sendAjaxPostRequest(Space::findOne(['id' => 2])->createUrl('/space-scribe/space/export'), ['ExportForm' => ['format' => 'md'], 'download' => $download]);
-            $I->seeResponseCodeIs(200);
-            if ($expected) {
-                $I->seeCookie('space-scribe-download');
-                $I->resetCookie('space-scribe-download');
-            } else {
-                $I->dontSeeCookie('space-scribe-download');
-            }
+        $states = $this->store()->findAll(2);
+        if (count($states) !== 1 || $states[0]['space'] !== 2) {
+            throw new \RuntimeException(json_encode($states));
         }
-        $I->sendAjaxPostRequest(Space::findOne(['id' => 2])->createUrl('/space-scribe/space/export'), ['ExportForm' => ['format' => 'md'], 'download' => ['x' => 'y']]);
-        $I->seeResponseCodeIs(200);
+        // The tests run a job when it is pushed, or never.
+        (new BulkExportJob(['token' => $states[0]['token']]))->run();
+
+        return $states[0]['token'];
+    }
+
+    private function store(): BulkStore
+    {
+        return new BulkStore(Yii::$app->getModule('space-scribe'));
     }
 
     public function testDownload(FunctionalTester $I): void
     {
-        $I->amUser1();
         foreach (['pdf' => '%PDF-', 'docx' => 'PK', 'md' => '# ['] as $format => $start) {
+            $I->amUser1(true);
             $I->amOnRoute('/space-scribe/space/index', ['cguid' => $this->guid(2)]);
             $I->submitForm('#space-scribe-export', ['ExportForm[format]' => $format]);
+            $I->seeResponseCodeIs(200);
+            // Only the page that follows the request starts the download.
+            $I->seeElement('#space-scribe-exports[data-started]');
+            $I->amOnRoute('/space-scribe/space/index', ['cguid' => $this->guid(2)]);
+            $I->dontSeeElement('#space-scribe-exports[data-started]');
+            $token = $this->token();
+            $I->amUser1(true);
+            $I->amOnRoute('/space-scribe/space/index', ['cguid' => $this->guid(2)]);
+            $I->see('Ready (');
+            $I->seeElement('a[data-download]');
+            $I->amOnRoute('/space-scribe/space/download', ['cguid' => $this->guid(2), 'token' => $token]);
             $I->seeResponseCodeIs(200);
             if (!str_starts_with($I->grabPageSource(), $start)) {
                 throw new \RuntimeException($format . ' starts with ' . bin2hex(substr($I->grabPageSource(), 0, 40)));
             }
+            $I->amOnRoute('/space-scribe/space/index', ['cguid' => $this->guid(2)]);
+            $I->click('Delete');
+            if ($this->store()->findAll() !== []) {
+                throw new \RuntimeException('Not deleted');
+            }
         }
+    }
+
+    public function testOnlyTheOwnExportOfTheSpace(FunctionalTester $I): void
+    {
+        $I->amUser1();
+        $I->amOnRoute('/space-scribe/space/index', ['cguid' => $this->guid(2)]);
+        $I->submitForm('#space-scribe-export', ['ExportForm[format]' => 'md']);
+        $token = $this->token();
+        $download = function (string $token, int $space, int $code) use ($I): void {
+            $I->amOnRoute('/space-scribe/space/download', ['cguid' => $this->guid($space), 'token' => $token]);
+            $I->seeResponseCodeIs($code);
+        };
+        $I->amUser1(true);
+        $download($token, 2, 200);
+        foreach (['x', '../../config', str_repeat('a', 32)] as $wrong) {
+            $download($wrong, 2, 404);
+        }
+        $I->amOnRoute('/space-scribe/space/delete', ['cguid' => $this->guid(2), 'token' => $token]);
+        $I->seeResponseCodeIs(405);
+        // Without the permission the file cannot be had any more.
+        Space::findOne(['id' => 2])->moduleManager->disable('space-scribe');
+        Yii::$app->runtimeCache->flush();
+        $I->amOnRoute('/space-scribe/space/download', ['cguid' => $this->guid(2), 'token' => $token]);
+        $I->seeResponseCodeIsClientError();
+        Space::findOne(['id' => 2])->moduleManager->enable('space-scribe');
+        Yii::$app->runtimeCache->flush();
+        $file = $this->store()->directory($token) . '/state.json';
+        $own = file_get_contents($file);
+        file_put_contents($file, json_encode(['userId' => 1] + json_decode($own, true)));
+        $download($token, 2, 404);
+        file_put_contents($file, $own);
+        // Not from another space, nor by another user, nor among several spaces.
+        $I->amAdmin(true);
+        $download($token, 3, 404);
+        $I->amOnRoute('/space-scribe/bulk/download', ['token' => $token]);
+        $I->seeResponseCodeIs(404);
+        file_put_contents($file, json_encode(['userId' => 1] + json_decode($own, true)));
+        $download($token, 3, 404);
+        $I->amOnRoute('/space-scribe/bulk/download', ['token' => $token]);
+        $I->seeResponseCodeIs(404);
+        $I->amOnRoute('/space-scribe/bulk');
+        $I->dontSee('Ready (');
     }
 
     /** What the page asks before a PDF export. */
@@ -226,7 +285,7 @@ class ExportCest
         $other->open();
         $mutex = new MysqlMutex(['db' => $other]);
         try {
-            foreach ([['place-1', 'place-2'], ['search-place-1']] as $names) {
+            foreach ([['user-2'], ['search-place-1']] as $names) {
                 foreach ($names as $name) {
                     $mutex->acquire(ExportSlots::name($name));
                 }
@@ -286,7 +345,7 @@ class ExportCest
     {
         $I->amUser1();
         // A file where the module needs its directory: nothing can be written.
-        $root = Yii::getAlias(Exporter::DIRECTORY);
+        $root = Yii::getAlias(Yii::$app->getModule('space-scribe')->bulkDirectory);
         FileHelper::removeDirectory($root);
         touch($root);
         try {
@@ -302,40 +361,16 @@ class ExportCest
     public function testOneExportAtATime(FunctionalTester $I): void
     {
         $I->amUser1();
-        $db = Yii::$app->db;
-        $other = new Connection(['dsn' => $db->dsn, 'username' => $db->username, 'password' => $db->password]);
-        $mutex = new MysqlMutex(['db' => $other]);
+        $this->store()->create(2, ['format' => 'md'], [], 3);
         $I->amOnRoute('/space-scribe/space/index', ['cguid' => $this->guid(2)]);
-        $user = ExportSlots::name('user-2');
-        if (!$mutex->acquire($user)) {
-            throw new \RuntimeException('No lock');
-        }
+        // Only those of this space are on its page.
+        $I->dontSee('Waiting for the background jobs');
         $I->submitForm('#space-scribe-export', ['ExportForm[format]' => 'md']);
         $I->see('Another export of yours is still running.');
-        $mutex->release($user);
-
-        // Those of others: two places, unless the administrators say otherwise.
-        $places = [ExportSlots::name('place-1'), ExportSlots::name('place-2')];
-        $mutex->acquire($places[0]);
+        $this->store()->deleteAll(2);
         $I->submitForm('#space-scribe-export', ['ExportForm[format]' => 'md']);
         $I->dontSee('still running.');
-        $I->dontSee('Too many exports');
-        $mutex->acquire($places[1]);
-        $I->amOnRoute('/space-scribe/space/index', ['cguid' => $this->guid(2)]);
-        $I->submitForm('#space-scribe-export', ['ExportForm[format]' => 'md']);
-        $I->see('Too many exports are running now.');
-        // The refused one keeps nothing: the lock of the user is free again.
-        $mutex->release($places[1]);
-        $I->submitForm('#space-scribe-export', ['ExportForm[format]' => 'md']);
-        $I->dontSee('still running.');
-        $I->dontSee('Too many exports');
-        foreach ([ExportSlots::name('place-2'), $user] as $name) {
-            if (!$mutex->acquire($name)) {
-                throw new \RuntimeException($name . ' is still taken');
-            }
-            $mutex->release($name);
-        }
-        $mutex->release($places[0]);
+        $this->token();
     }
 
     public function testForgedRequests(FunctionalTester $I): void
@@ -350,7 +385,7 @@ class ExportCest
             $I->sendAjaxPostRequest(Space::findOne(['id' => 3])->createUrl('/space-scribe/space/export'), ['ExportForm' => 'x']);
             $I->seeResponseCodeIs(200);
         }
-        // Downloads start only from the form.
+        // Exports start only from the form.
         $I->amOnRoute('/space-scribe/space/export', ['cguid' => $this->guid(3)]);
         $I->seeResponseCodeIs(405);
     }

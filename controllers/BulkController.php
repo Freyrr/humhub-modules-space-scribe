@@ -9,12 +9,10 @@ namespace humhub\modules\spaceScribe\controllers;
 use humhub\components\access\ControllerAccess;
 use humhub\modules\admin\components\Controller;
 use humhub\modules\space\models\Space;
-use humhub\modules\spaceScribe\jobs\BulkExportJob;
 use humhub\modules\spaceScribe\models\BulkForm;
 use humhub\modules\spaceScribe\models\SpaceList;
 use humhub\modules\spaceScribe\Module;
 use humhub\modules\spaceScribe\services\BulkStore;
-use humhub\modules\spaceScribe\services\ExportSlots;
 use humhub\modules\spaceScribe\services\RightToLeft;
 use Throwable;
 use Yii;
@@ -103,32 +101,17 @@ class BulkController extends Controller
             return $this->renderPage($form);
         }
 
-        $store = new BulkStore($this->module);
-        $lock = ExportSlots::name('bulk-' . Yii::$app->user->id);
-        $locked = false;
-        $state = null;
         try {
-            $locked = Yii::$app->mutex->acquire($lock, 5);
-            foreach ($locked ? $store->findAll((int)Yii::$app->user->id) : [] as $other) {
-                $locked = $locked && !in_array($other['status'], [BulkStore::WAITING, BulkStore::RUNNING], true);
-            }
-            if (!$locked) {
+            if (!(new BulkStore($this->module))->start((int)Yii::$app->user->id, $form->options(), $form->entries())) {
                 $form->addError('spaces', Yii::t('SpaceScribeModule.base', 'Another export of yours is still running. Try again when it has ended.'));
 
                 return $this->renderPage($form);
             }
-            $state = $store->create((int)Yii::$app->user->id, $form->options(), $form->entries());
-            Yii::$app->queue->push(new BulkExportJob(['token' => $state['token']]));
         } catch (Throwable $e) {
             Yii::error($e, 'space-scribe');
-            if ($state !== null) {
-                $store->delete($state['token']);
-            }
             $form->addError('spaces', Yii::t('SpaceScribeModule.base', 'The export failed. The administrators of the platform find the reason in the log.'));
 
             return $this->renderPage($form);
-        } finally {
-            Yii::$app->mutex->release($lock);
         }
 
         return $this->redirect(['index']);
@@ -157,7 +140,7 @@ class BulkController extends Controller
     private function state(string $token): array
     {
         $state = (new BulkStore($this->module))->find($token);
-        if ($state === null || $state['userId'] !== (int)Yii::$app->user->id) {
+        if ($state === null || $state['userId'] !== (int)Yii::$app->user->id || $state['space'] !== null) {
             throw new NotFoundHttpException();
         }
 
@@ -168,7 +151,7 @@ class BulkController extends Controller
     {
         $exports = [];
         try {
-            $exports = (new BulkStore($this->module))->findAll((int)Yii::$app->user->id);
+            $exports = array_filter((new BulkStore($this->module))->findAll((int)Yii::$app->user->id), static fn($export) => $export['space'] === null);
         } catch (Throwable $e) {
             Yii::error($e, 'space-scribe');
         }

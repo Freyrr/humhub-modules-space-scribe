@@ -11,14 +11,12 @@ use humhub\modules\content\components\ContentContainerController;
 use humhub\modules\space\models\Space;
 use humhub\modules\spaceScribe\models\ExportForm;
 use humhub\modules\spaceScribe\Module;
-use humhub\modules\spaceScribe\services\Exporter;
-use humhub\modules\spaceScribe\services\ExportSlots;
+use humhub\modules\spaceScribe\services\BulkStore;
 use humhub\modules\spaceScribe\services\RightToLeft;
 use Throwable;
 use Yii;
-use yii\web\Cookie;
 use yii\web\ForbiddenHttpException;
-use yii\web\Response;
+use yii\web\NotFoundHttpException;
 
 /**
  * The export page of a space.
@@ -28,6 +26,9 @@ use yii\web\Response;
  */
 class SpaceController extends ContentContainerController
 {
+    /** Tells the next page that its download is to start, also when the queue was faster than the page. */
+    private const STARTED = 'space-scribe-started';
+
     /**
      * @inheritdoc
      */
@@ -40,7 +41,7 @@ class SpaceController extends ContentContainerController
     {
         return [
             [ControllerAccess::RULE_LOGGED_IN_ONLY],
-            [ControllerAccess::RULE_POST => ['check', 'export']],
+            [ControllerAccess::RULE_POST => ['check', 'export', 'delete']],
         ];
     }
 
@@ -81,56 +82,74 @@ class SpaceController extends ContentContainerController
             return $this->renderForm($form);
         }
 
-        $slots = new ExportSlots($this->module);
         try {
-            $busy = $slots->take((int)Yii::$app->user->id);
-            if ($busy !== null) {
-                $form->addError('format', $busy === ExportSlots::BUSY_USER
-                    ? Yii::t('SpaceScribeModule.base', 'Another export of yours is still running. Try again when it has ended.')
-                    : Yii::t('SpaceScribeModule.base', 'Too many exports are running now. Try again in a few minutes.'));
-
-                return $this->renderForm($form);
+            if (Yii::$app->user->impersonation->isActive()) {
+                // The job could not know what the administrator behind may see.
+                $form->addError('format', Yii::t('SpaceScribeModule.base', 'Not possible while you act as another user.'));
+            } elseif (!$this->store()->start((int)Yii::$app->user->id, $form->options(), $form->entries(), (int)$this->contentContainer->id)) {
+                $form->addError('format', Yii::t('SpaceScribeModule.base', 'Another export of yours is still running. Try again when it has ended.'));
             }
-            // The other pages of the user would wait for the end of the export.
-            Yii::$app->session->close();
-            $exporter = new Exporter($this->module, $form);
-            $path = $exporter->run();
         } catch (Throwable $e) {
-            Exporter::log($e);
-            $form->addError('format', Exporter::isTooLarge($e)
-                ? Yii::t('SpaceScribeModule.base', 'This export is too large for the server. Choose a shorter period, or leave out the images.')
-                : Yii::t('SpaceScribeModule.base', 'The export failed. The administrators of the platform find the reason in the log.'));
+            Yii::error($e, 'space-scribe');
+            $form->addError('format', Yii::t('SpaceScribeModule.base', 'The export failed. The administrators of the platform find the reason in the log.'));
+        }
 
+        if ($form->hasErrors()) {
             return $this->renderForm($form);
-        } finally {
-            $slots->release();
+        }
+        Yii::$app->session->setFlash(self::STARTED, true);
+
+        return $this->redirect($this->contentContainer->createUrl('/space-scribe/space/index'));
+    }
+
+    public function actionDownload(string $token)
+    {
+        $state = $this->state($token);
+        $path = $this->store()->directory($token) . '/' . basename((string)$state['file']);
+        if ($state['status'] !== BulkStore::DONE || !is_file($path)) {
+            throw new NotFoundHttpException();
+        }
+        Yii::$app->session->close();
+
+        return Yii::$app->response->sendFile($path, $state['name']);
+    }
+
+    public function actionDelete(string $token)
+    {
+        $this->state($token);
+        $this->store()->delete($token);
+
+        return $this->redirect($this->contentContainer->createUrl('/space-scribe/space/index'));
+    }
+
+    private function store(): BulkStore
+    {
+        return new BulkStore($this->module);
+    }
+
+    /** Only the own exports, and of this space: beforeAction() checked the permission for it. */
+    private function state(string $token): array
+    {
+        $state = $this->store()->find($token);
+        if ($state === null || $state['userId'] !== (int)Yii::$app->user->id || $state['space'] !== (int)$this->contentContainer->id) {
+            throw new NotFoundHttpException();
         }
 
-        // It holds the conversation: removed as soon as it is sent, and also
-        // when the user stops the download.
-        $remove = static fn() => Exporter::discard($path);
-        Yii::$app->response->on(Response::EVENT_AFTER_SEND, $remove);
-        register_shutdown_function($remove);
-
-        // The page waits for this cookie to offer the next export.
-        $download = Yii::$app->request->post('download');
-        if (is_string($download) && preg_match('/^[a-z0-9]{8,40}$/D', $download)) {
-            Yii::$app->response->cookies->add(new Cookie([
-                'name' => 'space-scribe-download',
-                'value' => $download,
-                'expire' => time() + 60,
-                'httpOnly' => false,
-                'secure' => Yii::$app->request->isSecureConnection,
-                'sameSite' => Cookie::SAME_SITE_LAX,
-            ]));
-        }
-
-        return Yii::$app->response->sendFile($path, $exporter->getFileName(), ['mimeType' => $exporter->getMimeType()]);
+        return $state;
     }
 
     private function renderForm(ExportForm $form)
     {
+        $exports = [];
+        try {
+            $exports = array_filter($this->store()->findAll((int)Yii::$app->user->id), fn($export) => $export['space'] === (int)$this->contentContainer->id);
+        } catch (Throwable $e) {
+            Yii::error($e, 'space-scribe');
+        }
+
         return $this->render('index', [
+            'exports' => $exports,
+            'started' => (bool)Yii::$app->session->getFlash(self::STARTED, false, true),
             'space' => $this->contentContainer,
             'model' => $form,
             'count' => $form->reader()->count(),
